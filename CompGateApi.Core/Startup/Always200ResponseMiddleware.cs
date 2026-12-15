@@ -15,7 +15,8 @@ namespace CompGateApi.Core.Startup
       "/notificationHub",
       "/api/mobile-internal",
       "/api/mobile-notifications",
-      "/api/mobile-notification-deliveries"
+      "/api/mobile-notification-deliveries",
+      "/api/company-access"
     };
 
     public Always200ResponseMiddleware(RequestDelegate next)

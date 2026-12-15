@@ -22,7 +22,7 @@ namespace CompGateApi.Core.Abstractions
               string authToken
           ); Task<int> GetUserCountAsync(string? searchTerm, string? searchBy);
         Task<UserDetailsDto?> GetUserById(int userId, string authToken);
-        Task<UserDetailsDto?> GetUserByAuthId(int userId, string authToken);
+        Task<UserDetailsDto?> GetUserByAuthId(int userId, string? authToken);
         Task<List<PermissionStatusDto>> GetUserPermissions(int userId);
         Task<bool> EditUser(int userId, EditUserDto editUserDto);
         Task<List<RoleDto>> GetRolesAsync(bool? isGlobal = null);

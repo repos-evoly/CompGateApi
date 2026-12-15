@@ -201,6 +201,22 @@ namespace CompGateApi.Core.Startup
 
 
         };
+      })
+      .AddJwtBearer(CompanyWebAccessAuthentication.Scheme, options =>
+      {
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+          ValidIssuer = issuer,
+          ValidateIssuer = true,
+          ValidAudience = CompanyWebAccessAuthentication.Audience,
+          ValidateAudience = true,
+          IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+          ValidateIssuerSigningKey = true,
+          ValidAlgorithms = new[] { SecurityAlgorithms.HmacSha256 },
+          ValidateLifetime = true,
+          ClockSkew = TimeSpan.Zero
+        };
       });
 
       services.AddAuthorization(opts =>

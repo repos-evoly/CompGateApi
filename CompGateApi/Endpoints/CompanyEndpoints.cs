@@ -42,10 +42,12 @@ namespace CompGateApi.Endpoints
                      .Produces(401);
 
             companies.MapGet("/getInfo/{code}", GetCompanyInfo)
+                    .RequireAuthorization("RequireCompanyUser")
                     .WithName("GetCompanyInfo")
                     .Produces(200)
                     .Produces(400);
             companies.MapPut("/public/users/{userId}", PublicEditUser)
+                        .RequireAuthorization("RequireCompanyUser")
                         .WithName("PublicEditUser")
                         .Accepts<PublicEditUserDto>("application/json")
                         .Produces(StatusCodes.Status204NoContent)
@@ -53,6 +55,7 @@ namespace CompGateApi.Endpoints
 
             // POST alias for public user edit
             companies.MapPost("/public/users/{userId}/update", PublicEditUser)
+                     .RequireAuthorization("RequireCompanyUser")
                      .Accepts<PublicEditUserDto>("application/json")
                      .Produces(StatusCodes.Status204NoContent)
                      .Produces(StatusCodes.Status404NotFound);
@@ -245,6 +248,7 @@ namespace CompGateApi.Endpoints
         public static async Task<IResult> GetCompanyInfo(
           [FromRoute] string code,
           HttpContext ctx,
+          [FromServices] CompGateApiDbContext db,
           [FromServices] ICompanyRepository companyRepo,
           [FromServices] IAttachmentRepository attachmentRepo,
           [FromServices] IUserRepository userRepo,
@@ -259,6 +263,7 @@ namespace CompGateApi.Endpoints
                 log.LogWarning("  Company '{Code}' not found", code);
                 return Results.NotFound($"Company '{code}' not found.");
             }
+            if (!await CanAccessCompanyAsync(ctx, db, company.Id)) return Results.Forbid();
 
             // 2) Eager‐load attachments via the attachment repository (because
             //    we don’t assume company.Attachments was Include()‐ed).
@@ -364,7 +369,8 @@ namespace CompGateApi.Endpoints
         public static async Task<IResult> PublicEditUser(
             int userId,
             [FromBody] PublicEditUserDto dto,
-            [FromServices] CompGateApiDbContext db
+            [FromServices] CompGateApiDbContext db,
+            HttpContext context
     )
         {
             // 1) load the user from the EF‐Core DbContext
@@ -374,12 +380,34 @@ namespace CompGateApi.Endpoints
                 return Results.NotFound($"User '{userId}' not found.");
             }
 
-            // 2) update only those three fields
+            if (!user.IsCompanyAdmin || !int.TryParse(context.User.FindFirstValue("nameid"), out var authId) ||
+                user.AuthUserId != authId)
+                return Results.Forbid();
+            return await SaveCompanyContactAsync(user, dto, db);
+        }
+
+        internal static Task<bool> CanAccessCompanyAsync(HttpContext context, CompGateApiDbContext db, int companyId)
+        {
+            if (context.User.Identity?.IsAuthenticated != true) return Task.FromResult(false);
+            if (context.User.IsInRole("SuperAdmin") || context.User.IsInRole("Admin") ||
+                context.User.IsInRole("Support") || context.User.IsInRole("Auditor")) return Task.FromResult(true);
+            return int.TryParse(context.User.FindFirstValue("nameid"), out var authId)
+                ? db.Users.AnyAsync(u => u.AuthUserId == authId && u.CompanyId == companyId && (u.IsActive || u.IsCompanyAdmin),
+                    context.RequestAborted)
+                : Task.FromResult(false);
+        }
+
+        internal static async Task<IResult> SaveCompanyContactAsync(User user, PublicEditUserDto dto, CompGateApiDbContext db)
+        {
+            if (string.IsNullOrWhiteSpace(dto.FirstName) || dto.FirstName.Length > 150 ||
+                string.IsNullOrWhiteSpace(dto.LastName) || dto.LastName.Length > 150 ||
+                string.IsNullOrWhiteSpace(dto.Phone) || dto.Phone.Length > 15)
+                return Results.BadRequest("Enter the contact's first name, last name and phone number.");
+
             user.FirstName = dto.FirstName;
             user.LastName = dto.LastName;
             user.Phone = dto.Phone;
 
-            // 3) save and return 204 No Content
             await db.SaveChangesAsync();
             return Results.NoContent();
         }

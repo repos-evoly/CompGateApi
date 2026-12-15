@@ -348,8 +348,8 @@ namespace CompGateApi.Endpoints
             d.B2CFixedFeeForeign = dto.B2CFixedFeeForeign;
             d.B2BMinPercentage = dto.B2BMinPercentage;
             d.B2CMinPercentage = dto.B2CMinPercentage;
-            d.B2BMaxAmount = dto.B2BMaxAmount;
-            d.B2CMaxAmount = dto.B2CMaxAmount;
+            if (dto.B2BMaxAmount is decimal b2bMaxAmount) d.B2BMaxAmount = b2bMaxAmount;
+            if (dto.B2CMaxAmount is decimal b2cMaxAmount) d.B2CMaxAmount = b2cMaxAmount;
 
             d.B2BCommissionPct = dto.B2BCommissionPct;
 

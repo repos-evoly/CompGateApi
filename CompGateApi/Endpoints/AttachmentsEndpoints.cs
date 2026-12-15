@@ -9,6 +9,9 @@ using Microsoft.AspNetCore.Mvc;
 using CompGateApi.Core.Abstractions;
 using CompGateApi.Core.Dtos;
 using CompGateApi.Abstractions;
+using CompGateApi.Data.Context;
+using CompGateApi.Data.Models;
+using Microsoft.EntityFrameworkCore;
 
 namespace CompGateApi.Endpoints
 {
@@ -58,12 +61,17 @@ namespace CompGateApi.Endpoints
     public static async Task<IResult> GetByCompany(
          [FromServices] ICompanyRepository companyRepo,
          [FromServices] IAttachmentRepository repo,
+         [FromServices] CompGateApiDbContext db,
+         HttpContext context,
          [FromRoute] string code,
          [FromQuery] string? subject)    // 🔸 NEW
     {
       var company = await companyRepo.GetByCodeAsync(code);
       if (company == null)
         return Results.NotFound($"Company '{code}' not found.");
+      if (company.RegistrationStatus == RegistrationStatus.MissingsDocuments)
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+      if (!await CompanyEndpoints.CanAccessCompanyAsync(context, db, company.Id)) return Results.Forbid();
 
       var list = await repo.GetByCompany(company.Id, subject);   // 🔸 pass filter
       return Results.Ok(list);
@@ -72,12 +80,16 @@ namespace CompGateApi.Endpoints
     public static async Task<IResult> Upload(
         [FromServices] ICompanyRepository companyRepo,
         [FromServices] IAttachmentRepository repo,
+        [FromServices] CompGateApiDbContext db,
         HttpRequest request,
         [FromRoute] string code)
     {
       var company = await companyRepo.GetByCodeAsync(code);
       if (company == null)
         return Results.NotFound($"Company '{code}' not found.");
+      if (company.RegistrationStatus == RegistrationStatus.MissingsDocuments)
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+      if (!await CompanyEndpoints.CanAccessCompanyAsync(request.HttpContext, db, company.Id)) return Results.Forbid();
 
       if (!request.HasFormContentType || request.Form.Files.Count == 0)
         return Results.BadRequest("No file uploaded.");
@@ -105,6 +117,7 @@ namespace CompGateApi.Endpoints
     public static async Task<IResult> UploadBatch(
         [FromServices] ICompanyRepository companyRepo,
         [FromServices] IAttachmentRepository repo,
+        [FromServices] CompGateApiDbContext db,
         HttpRequest request,
         [FromRoute] string code)
     {
@@ -112,15 +125,25 @@ namespace CompGateApi.Endpoints
       var company = await companyRepo.GetByCodeAsync(code);
       if (company == null)
         return Results.NotFound($"Company '{code}' not found.");
+      if (company.RegistrationStatus == RegistrationStatus.MissingsDocuments)
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+      // The initial registration flow uploads its documents before its first sign-in.
+      if (company.RegistrationStatus != RegistrationStatus.UnderReview &&
+          !await CompanyEndpoints.CanAccessCompanyAsync(request.HttpContext, db, company.Id)) return Results.Forbid();
+      return await UploadBatchForCompany(repo, request, company);
+    }
 
-      // 2) Must be multipart/form-data
+    internal static async Task<IResult> UploadBatchForCompany(
+        IAttachmentRepository repo, HttpRequest request, Company company, string? authenticatedEmail = null)
+    {
       if (!request.HasFormContentType)
         return Results.BadRequest("Request must be multipart/form-data.");
 
-      var files = request.Form.Files;
-      var subjects = request.Form["Subject"].ToArray();
-      var descriptions = request.Form["Description"].ToArray();
-      var createdBy = request.Form["CreatedBy"].ToString();
+      var form = await request.ReadFormAsync(request.HttpContext.RequestAborted);
+      var files = form.Files;
+      var subjects = form["Subject"].ToArray();
+      var descriptions = form["Description"].ToArray();
+      var createdBy = authenticatedEmail ?? form["CreatedBy"].ToString();
 
       // 3) Validate counts
       if (files.Count == 0)
@@ -150,15 +173,31 @@ namespace CompGateApi.Endpoints
       // 5) Return the batch
       // 201 with a Location header pointing to the list endpoint
       return Results.Created(
-          $"/api/companies/{code}/attachments",
+        $"/api/companies/{company.Code}/attachments",
           dtos
       );
     }
 
 
     public static async Task<IResult> Delete(
+        [FromServices] ICompanyRepository companyRepo,
         [FromServices] IAttachmentRepository repo,
+        [FromServices] CompGateApiDbContext db,
+        HttpContext context,
+        [FromRoute] string code,
         [FromRoute] Guid id)
+    {
+      var company = await companyRepo.GetByCodeAsync(code);
+      if (company == null) return Results.NotFound();
+      if (company.RegistrationStatus == RegistrationStatus.MissingsDocuments)
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+      if (!await CompanyEndpoints.CanAccessCompanyAsync(context, db, company.Id)) return Results.Forbid();
+      if (!await db.Attachments.AnyAsync(a => a.Id == id && a.CompanyId == company.Id))
+        return Results.NotFound();
+      return await DeleteAttachmentAsync(repo, id);
+    }
+
+    internal static async Task<IResult> DeleteAttachmentAsync(IAttachmentRepository repo, Guid id)
     {
       var dto = await repo.Delete(id);
       return dto == null

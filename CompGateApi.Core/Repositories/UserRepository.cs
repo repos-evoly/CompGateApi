@@ -345,7 +345,7 @@ namespace CompGateApi.Core.Repositories
             };
         }
 
-        public async Task<UserDetailsDto?> GetUserByAuthId(int authId, string authToken)
+        public async Task<UserDetailsDto?> GetUserByAuthId(int authId, string? authToken)
         {
             // a) local lookup
             var user = await _context.Users
@@ -355,7 +355,7 @@ namespace CompGateApi.Core.Repositories
             if (user == null) return null;
 
             // b) auth details
-            var authUser = await FetchAuthUserDetails(authId, authToken);
+            var authUser = authToken is null ? null : await FetchAuthUserDetails(authId, authToken);
 
             // c) permissions
             var userPermissionIds = await _context.UserRolePermissions

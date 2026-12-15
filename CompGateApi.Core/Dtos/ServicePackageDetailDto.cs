@@ -36,7 +36,7 @@ namespace CompGateApi.Core.Dtos
         public decimal B2BCommissionPct { get; set; }
         public decimal B2CCommissionPct { get; set; }
 
-        public decimal B2BMaxAmount { get; set; }
-        public decimal B2CMaxAmount { get; set; }
+        public decimal? B2BMaxAmount { get; set; }
+        public decimal? B2CMaxAmount { get; set; }
     }
 }
