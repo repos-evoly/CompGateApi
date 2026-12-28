@@ -236,7 +236,6 @@ namespace CompGateApi.Endpoints
             IUserRepository userRepo,
             ILogger<CreditFacilitiesOrLetterOfGuaranteeRequestEndpoints> log)
         {
-            log.LogInformation("UpdateRequest payload: {@Dto}", dto);
 
             if (!TryGetAuthUserId(ctx, out var auth))
                 return Results.Unauthorized();

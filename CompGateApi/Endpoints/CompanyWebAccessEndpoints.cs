@@ -15,6 +15,14 @@ public sealed class CompanyWebAccessEndpoints : IEndpoints
     public void RegisterEndpoints(WebApplication app)
     {
         var access = app.MapGroup("/api/company-access");
+        access.MapGet("/admin-sign-in", async (HttpContext context, CompGateApiDbContext db) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var allowed = int.TryParse(context.User.FindFirst("sub")?.Value, out var id) &&
+                await db.Users.AnyAsync(u => u.AuthUserId == id && u.IsActive && u.CompanyId == null && u.Role.IsGlobal, context.RequestAborted);
+            return Results.Ok(new { status = allowed ? "approved" : "inactiveUser" });
+        }).RequireAuthorization(policy => policy.AddAuthenticationSchemes(CompanyWebAccessAuthentication.Scheme)
+            .RequireAuthenticatedUser().RequireClaim(CompanyWebAccessAuthentication.ScopeClaim, "admin-sign-in"));
         access.MapGet("/sign-in", SignInAsync).RequireAuthorization(policy =>
             policy.AddAuthenticationSchemes(CompanyWebAccessAuthentication.Scheme)
                 .RequireAuthenticatedUser()
@@ -42,7 +50,7 @@ public sealed class CompanyWebAccessEndpoints : IEndpoints
         var user = await ReadUserAsync(context, db);
         var company = user?.Company;
         if (user is null || company is null) return Results.Ok(new { status = "companyUnavailable" });
-        if (!user.IsCompanyAdmin && !user.IsActive) return Results.Ok(new { status = "inactiveUser" });
+        if (!user.IsActive || (company.RegistrationStatus == RegistrationStatus.Approved && !company.IsActive)) return Results.Ok(new { status = "inactiveUser" });
 
         var profile = company.RegistrationStatus == RegistrationStatus.Approved
             ? await users.GetUserByAuthId(user.AuthUserId, authToken: null)
@@ -123,7 +131,7 @@ public sealed class CompanyWebAccessEndpoints : IEndpoints
     {
         context.Response.Headers.CacheControl = "no-store";
         var user = await ReadUserAsync(context, db);
-        return user is { IsCompanyAdmin: true, Company: { } company } &&
+        return user is { IsActive: true, IsCompanyAdmin: true, Company: { } company } &&
             company.Code == code && context.User.FindFirstValue("company_code") == code &&
             company.RegistrationStatus == status ? user : null;
     }

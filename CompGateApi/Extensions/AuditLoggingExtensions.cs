@@ -1,249 +1,82 @@
-using System;
-using System.IO;
-using System.Linq;
-using System.Security.Claims;
+using CompGateApi.Data.Context;
+using CompGateApi.Data.Models;
+using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
-using System.Threading.Tasks;
-using CompGateApi.Core.Abstractions;          // IAuditLogRepository, IUserRepository
-using CompGateApi.Data.Models;                // AuditLog
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
 
-namespace CompGateApi.Extensions
+namespace CompGateApi.Extensions;
+
+public static class AuditLoggingExtensions
 {
-    public static class AuditLoggingExtensions
+    public static void UseAuditLogging(this IApplicationBuilder app) => app.Use(async (ctx, next) =>
     {
-    
-        public static IApplicationBuilder UseAuditLogging(
-            this IApplicationBuilder app,
-            Action<AuditLoggingOptions>? configure = null)
+        if (!ctx.Request.Path.StartsWithSegments("/api")) { await next(); return; }
+        var start = Stopwatch.GetTimestamp();
+        var status = 500;
+        try
         {
-            var options = new AuditLoggingOptions();
-            configure?.Invoke(options);
+            await next();
+            status = ctx.Response.StatusCode;
+        }
+        finally
+        {
+            await Write(ctx, status, (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        }
+    });
 
-            return app.Use(async (context, next) =>
-            {
-                // Skip trivial routes if configured
-                if (options.ShouldSkip(context))
-                {
-                    await next();
-                    return;
-                }
+    public static void UseAuditBeforeWrite(this IApplicationBuilder app) => app.Use(async (ctx, next) =>
+    {
+        ctx.Items["AuthorizedEndpoint"] = true;
+        if (ctx.Request.Path.StartsWithSegments("/api") && ctx.User.Identity?.IsAuthenticated == true &&
+            ctx.Request.Method is "POST" or "PUT" or "PATCH" or "DELETE" && !await Write(ctx, null, 0))
+        {
+            ctx.Response.StatusCode = 503;
+            await ctx.Response.WriteAsJsonAsync(new { message = "Audit service unavailable. Request was not processed." });
+            return;
+        }
+        await next();
+    });
 
-                var repo = context.RequestServices.GetRequiredService<IAuditLogRepository>();
-                var sw = System.Diagnostics.Stopwatch.StartNew();
-
-                // ── Capture request body safely ───────────────────────────────
-                string? requestBody = null;
-                if (options.CaptureRequestBody && CanHaveBody(context.Request.Method) && context.Request.ContentLength is > 0)
-                {
-                    context.Request.EnableBuffering();
-                    using var reader = new StreamReader(context.Request.Body, Encoding.UTF8, leaveOpen: true);
-                    var raw = await reader.ReadToEndAsync();
-                    context.Request.Body.Position = 0;
-                    requestBody = Trim(options.Scrub(raw), options.MaxBodyChars);
-                }
-
-                // ── Capture response body ────────────────────────────────────
-                string? responseBody = null;
-                var originalBody = context.Response.Body;
-                await using var mem = new MemoryStream();
-                if (options.CaptureResponseBody)
-                    context.Response.Body = mem;
-
-                int status = 500; // default in case an exception occurs before we set it
-                try
-                {
-                    await next();
-                    status = context.Response.StatusCode;
-                }
-                catch
-                {
-                    status = 500; // ensure it's assigned on error
-                    throw;        // let your exception middleware handle it
-                }
-                finally
-                {
-                    if (options.CaptureResponseBody)
-                    {
-                        context.Response.Body.Seek(0, SeekOrigin.Begin);
-                        using var reader = new StreamReader(context.Response.Body, Encoding.UTF8, leaveOpen: true);
-                        var raw = await reader.ReadToEndAsync();
-                        responseBody = Trim(options.Scrub(raw), options.MaxBodyChars);
-
-                        context.Response.Body.Seek(0, SeekOrigin.Begin);
-                        await context.Response.Body.CopyToAsync(originalBody);
-                        context.Response.Body = originalBody;
-                    }
-
-                    var log = await BuildAuditLogAsync(context, status, sw.ElapsedMilliseconds, requestBody, responseBody, options);
-                    try { await repo.AddAsync(log); } catch { /* don't break pipeline */ }
-                }
-
+    private static async Task<bool> Write(HttpContext ctx, int? status, long duration)
+    {
+        try
+        {
+            await using var scope = ctx.RequestServices.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<CompGateApiDbContext>();
+            string? Claim(string key) => ctx.User.FindFirst(key)?.Value;
+            var sid = Claim("sessionId");
+            var route = (ctx.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "unmatched";
+            var transaction = ctx.Items["TransactionId"]?.ToString() ?? ctx.Request.RouteValues["id"]?.ToString();
+            var authenticated = ctx.User.Identity?.IsAuthenticated == true;
+            db.AuditLogs.Add(new AuditLog {
+                CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow,
+                CorrelationId = ctx.Items["AuditTrace"] as string,
+                SessionCorrelationId = sid == null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sid))),
+                TokenId = Claim("jti"), DeviceCorrelationId = Claim("device_ref"),
+                LoginEventId = int.TryParse(Claim("login_event"), out var login) ? login : null,
+                AuthUserId = int.TryParse(Claim("nameid") ?? Claim("sub"), out var uid) ? uid : null,
+                AppUserId = ctx.Items["AppUserId"] as int?, CompanyId = ctx.Items["CompanyId"] as int?,
+                MfaVerifiedAt = long.TryParse(Claim("auth_time"), out var time) ? DateTimeOffset.FromUnixTimeSeconds(time) : null,
+                ClientType = Claim("client_type"), Role = Claim("role"),
+                Method = ctx.Request.Method[..Math.Min(10,ctx.Request.Method.Length)], Path = route,
+                Ip = ctx.Connection.RemoteIpAddress?.ToString(), ClientIpAddress = ctx.Items["VerifiedClientIp"] as string,
+                ClientPort = ctx.Items["ClientPort"] as int?, WafRequestId = ctx.Items["WafRequestId"] as string,
+                StatusCode = status ?? 0, DurationMs = duration,
+                AuthenticationStatus = authenticated ? "authenticated" : ctx.Request.Headers.ContainsKey("Authorization") ? "unverified" : "anonymous",
+                AuthorizationStatus = status is 401 or 403 ? "denied" : ctx.Items.ContainsKey("AuthorizedEndpoint") ? "passed" : "not_completed",
+                BusinessOutcome = status == null ? "started" : status >= 400 ? "http_error" : "http_completed",
+                FailureCode = ctx.Items["BrowserProofRejected"] is true ? "BROWSER_PROOF_REJECTED" : status >= 400 ? $"HTTP_{status}" : null,
+                TransactionId = long.TryParse(transaction, out _) ? transaction : null, BankReference = ctx.Items["BankReference"] as string ?? Activity.Current?.GetTagItem("bank.reference") as string
             });
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await db.SaveChangesAsync(timeout.Token);
+            return true;
         }
-
-        // ───────────────────────── helpers ─────────────────────────
-
-        private static bool CanHaveBody(string method)
-            => method.Equals("POST", StringComparison.OrdinalIgnoreCase)
-            || method.Equals("PUT", StringComparison.OrdinalIgnoreCase)
-            || method.Equals("PATCH", StringComparison.OrdinalIgnoreCase);
-
-        private static string Trim(string input, int max)
+        catch (Exception e)
         {
-            if (string.IsNullOrEmpty(input)) return input;
-            return input.Length <= max ? input : input[..max];
-        }
-
-        private static async Task<AuditLog> BuildAuditLogAsync(
-            HttpContext ctx,
-            int statusCode,
-            long durationMs,
-            string? reqBody,
-            string? respBody,
-            AuditLoggingOptions options)
-        {
-            var user = ctx.User;
-
-            int? authUserId = TryParseInt(
-                user.FindFirst(ClaimTypes.NameIdentifier)?.Value
-                ?? user.FindFirst("nameid")?.Value
-            );
-
-            string? role = user.FindFirst(ClaimTypes.Role)?.Value;
-            string? username = user.FindFirst(ClaimTypes.Name)?.Value
-                               ?? user.FindFirst(ClaimTypes.Email)?.Value;
-
-            int? companyId = null;
-            int? appUserId = null;
-
-            // Optional enrichment via IUserRepository (if available)
-            try
-            {
-                var userRepo = ctx.RequestServices.GetService<IUserRepository>();
-                if (userRepo != null && authUserId.HasValue)
-                {
-                    var bearer = ctx.Request.Headers["Authorization"].FirstOrDefault() ?? "";
-                    var me = await userRepo.GetUserByAuthId(authUserId.Value, bearer);
-                    if (me != null)
-                    {
-                        appUserId = me.UserId;
-                        companyId = me.CompanyId;
-                    }
-                }
-            }
-            catch { /* ignore */ }
-
-            var log = new AuditLog
-            {
-                AuthUserId = authUserId,
-                AppUserId = appUserId,
-                CompanyId = companyId,
-                Username = username,
-                Role = role,
-
-                Method = ctx.Request.Method,
-                Path = ctx.Request.Path.Value ?? string.Empty,
-                QueryString = ctx.Request.QueryString.HasValue ? ctx.Request.QueryString.Value : null,
-                RouteName = ctx.GetEndpoint()?.DisplayName,
-
-                Ip = ctx.Connection.RemoteIpAddress?.ToString(),
-                UserAgent = ctx.Request.Headers["User-Agent"].FirstOrDefault(),
-
-                StatusCode = statusCode,
-                DurationMs = durationMs,
-
-                RequestBody = reqBody,
-                ResponseBody = respBody,
-
-                CreatedAt = DateTimeOffset.UtcNow
-            };
-
-            // Custom extras object -> JSON
-            if (options.EnrichExtras != null)
-            {
-                try
-                {
-                    var extra = options.EnrichExtras(ctx);
-                    if (extra != null)
-                        log.ExtrasJson = JsonSerializer.Serialize(extra);
-                }
-                catch { /* ignore */ }
-            }
-
-            return log;
-        }
-
-        private static int? TryParseInt(string? s) => int.TryParse(s, out var v) ? v : null;
-    }
-
-    // ───────────────────── options (in same namespace) ─────────────────────
-    public sealed class AuditLoggingOptions
-    {
-        /// <summary>Capture and store request body (POST/PUT/PATCH).</summary>
-        public bool CaptureRequestBody { get; set; } = true;
-
-        /// <summary>Capture and store response body.</summary>
-        public bool CaptureResponseBody { get; set; } = true;
-
-        /// <summary>Max chars to persist for bodies.</summary>
-        public int MaxBodyChars { get; set; } = 4000;
-
-        /// <summary>Route/Path prefixes to skip (e.g. "/swagger", "/health").</summary>
-        public string[] SkipPathStartsWith { get; set; } = new[] { "/swagger", "/health" };
-
-        /// <summary>Additional per-request metadata.</summary>
-        public Func<HttpContext, object?>? EnrichExtras { get; set; }
-
-        /// <summary>Mask sensitive fields in serialized JSON bodies.</summary>
-        public Func<string, string> Scrub { get; set; } = DefaultScrubber;
-
-        /// <summary>If true, skip this request based on configured paths.</summary>
-        public bool ShouldSkip(HttpContext ctx)
-        {
-            var path = ctx.Request.Path.Value ?? string.Empty;
-            return SkipPathStartsWith.Any(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-        }
-
-        // Very simple JSON scrubber (mask common keys). Customize as needed.
-        private static string DefaultScrubber(string body)
-        {
-            if (string.IsNullOrWhiteSpace(body)) return body;
-
-            static string Mask(string src, string key)
-            {
-                // naive masking: "password":"...." or 'password':'....'
-                var patterns = new[]
-                {
-                    $"\"{key}\":\"",
-                    $"'{key}':'"
-                };
-                foreach (var p in patterns)
-                {
-                    var idx = src.IndexOf(p, StringComparison.OrdinalIgnoreCase);
-                    if (idx >= 0)
-                    {
-                        var start = idx + p.Length;
-                        var end = src.IndexOfAny(new[] { '"', '\'' }, start);
-                        if (end > start)
-                        {
-                            var len = end - start;
-                            var masked = new string('*', Math.Min(len, 12));
-                            src = src.Remove(start, len).Insert(start, masked);
-                        }
-                    }
-                }
-                return src;
-            }
-
-            var scrubbed = body;
-            foreach (var key in new[] { "password", "pwd", "token", "accessToken", "refreshToken", "secret", "otp", "twoFactorCode" })
-                scrubbed = Mask(scrubbed, key);
-
-            return scrubbed;
+            ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("SecurityAudit")
+                .LogCritical("Audit write failed {Trace} {ErrorType}", ctx.TraceIdentifier, e.GetType().Name);
+            return false;
         }
     }
 }

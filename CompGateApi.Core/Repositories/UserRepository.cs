@@ -206,7 +206,6 @@ namespace CompGateApi.Core.Repositories
                     RoleId = user.Role?.Id ?? 0,
                     ServicePackageId = user.Company?.ServicePackageId ?? 0,
                     IsTwoFactorEnabled = authUser?.IsTwoFactorEnabled ?? false,
-                    PasswordResetToken = authUser?.PasswordResetToken,
                     Permissions = (await GetUserPermissions(user.Id))
                                     .Where(p => p.HasPermission == 1)
                                     .Select(p => p.PermissionName)
@@ -340,7 +339,6 @@ namespace CompGateApi.Core.Repositories
                 RoleId = user.Role?.Id ?? 0,
                 ServicePackageId = user.Company?.ServicePackageId ?? 0, // default to 0 if not set
                 IsTwoFactorEnabled = authUser?.IsTwoFactorEnabled ?? false,
-                PasswordResetToken = authUser?.PasswordResetToken,
                 Permissions = userPermissionNames
             };
         }
@@ -435,7 +433,6 @@ namespace CompGateApi.Core.Repositories
                 ServicePackageId = user.Company?.ServicePackageId ?? 0, // default to 0 if not set
                 RoleId = user.Role.Id,
                 IsTwoFactorEnabled = authUser?.IsTwoFactorEnabled ?? false,
-                PasswordResetToken = authUser?.PasswordResetToken,
                 Permissions = userPermissionNames,
                 EnabledTransactionCategories = enabledTransactionCategories,
                 Accounts = accounts,

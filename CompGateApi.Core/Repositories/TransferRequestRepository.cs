@@ -285,6 +285,7 @@ namespace CompGateApi.Data.Repositories
                 string applyTrn2 = commRounded > 0m ? "Y" : "N";
 
                 var referenceId = Guid.NewGuid().ToString("N").Substring(0, 16).ToUpperInvariant();
+                System.Diagnostics.Activity.Current?.SetTag("bank.reference", referenceId);
                 var payload = new
                 {
                     Header = new
@@ -482,6 +483,7 @@ namespace CompGateApi.Data.Repositories
                 // 8) Call bank API
                 var referenceId = Guid.NewGuid().ToString("N").Substring(0, 16).ToUpperInvariant();
 
+                System.Diagnostics.Activity.Current?.SetTag("bank.reference", referenceId);
                 var payload = new
                 {
                     Header = new
@@ -507,13 +509,11 @@ namespace CompGateApi.Data.Repositories
                     }
                 };
 
-                _log.LogInformation("ðŸ“¤ Bank payload: {Payload}", JsonSerializer.Serialize(payload));
 
                 var httpClient = _httpFactory.CreateClient("BankApi");
                 var response = await httpClient.PostAsJsonAsync("/api/mobile/flexPostTransfer", payload, ct);
                 var bankRaw = await response.Content.ReadAsStringAsync(ct);
 
-                _log.LogInformation("ðŸ“¥ Bank response: {Raw}", bankRaw);
 
                 if (!response.IsSuccessStatusCode)
                     return Fail("Bank error: " + response.StatusCode);
@@ -833,7 +833,7 @@ namespace CompGateApi.Data.Repositories
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    _log.LogError("GetCustomerInfo failed for account {Account} with status {Status}", account, response.StatusCode);
+                    _log.LogError("GetCustomerInfo failed with status {Status}", response.StatusCode);
                     return null;
                 }
 
@@ -848,12 +848,11 @@ namespace CompGateApi.Data.Repositories
                 if (string.IsNullOrWhiteSpace(stcod))
                     return null;
 
-                _log.LogInformation("Fetched STCOD={Stcod} for account {Account}", stcod, account);
                 return stcod;
             }
             catch (Exception ex)
             {
-                _log.LogError(ex, "Failed to fetch STCOD for account {Account}", account);
+                _log.LogError(ex, "Failed to fetch STCOD");
                 return null;
             }
         }

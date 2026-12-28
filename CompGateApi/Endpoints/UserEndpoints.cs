@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using CompGateApi.Data.Models;
 using CompGateApi.Core.Abstractions;
 using Microsoft.AspNetCore.Mvc;
@@ -23,13 +24,13 @@ namespace CompGateApi.Endpoints
             //    .Produces(200)
             //    .Produces(400);
 
-            var users = app.MapGroup("/api/users").RequireAuthorization("RequireCompanyUser");
+            var users = app.MapGroup("/api/users").RequireAuthorization("VerifiedUser");
 
-            users.MapPost("/add", AddUser)
+            users.MapPost("/add", AddUser).RequireAuthorization("RequireAdminUser")
                .Produces(200)
                .Produces(400);
 
-            users.MapGet("/", GetUsers)
+            users.MapGet("/", GetUsers).RequireAuthorization("RequireAdminUser")
                  .WithName("GetUsers")
                  .Produces<PagedResult<UserDetailsDto>>(200);
 
@@ -38,12 +39,12 @@ namespace CompGateApi.Endpoints
                  .Produces<UserDetailsDto>(200)
                  .Produces(404);
 
-            users.MapPut("/edit/{userId:int}", EditUser)
+            users.MapPut("/edit/{userId:int}", EditUser).RequireAuthorization("RequireAdminUser")
                  .WithName("EditUser")
                  .Produces<string>(200)      // your “User updated successfully.” message
                  .Produces(400);
             // POST alias for edit
-            users.MapPost("/edit/{userId:int}/update", EditUser)
+            users.MapPost("/edit/{userId:int}/update", EditUser).RequireAuthorization("RequireAdminUser")
                  .Produces<string>(200)
                  .Produces(400);
 
@@ -66,7 +67,7 @@ namespace CompGateApi.Endpoints
                  .Produces<UserDetailsDto>(200)
                  .Produces(404);
 
-            users.MapGet("/management", GetManagementUsers)
+            users.MapGet("/management", GetManagementUsers).RequireAuthorization("RequireAdminUser")
                  .WithName("GetManagementUsers")
                  .Produces<List<UserDetailsDto>>(200);
 
@@ -379,9 +380,22 @@ namespace CompGateApi.Endpoints
         public static async Task<IResult> EditUserRolePermissions(
             int userId,
             [FromBody] AssignUserPermissionsDto assignUserPermissionsDto,
+            HttpContext context, [FromServices] CompGateApi.Data.Context.CompGateApiDbContext db,
             [FromServices] IUserRepository userRepository,
             ILogger<UserEndpoints> logger)
         {
+            if (!context.User.HasClaim("client_type", "admin"))
+            {
+                if (context.Items["AppUserId"] is not int caller || context.Items["CompanyId"] is not int company ||
+                    userId == caller || !await db.Users.AnyAsync(u => u.Id == caller && u.IsCompanyAdmin && u.CompanyId == company) ||
+                    !await db.Users.AnyAsync(u => u.Id == userId && u.CompanyId == company && !u.IsCompanyAdmin))
+                    return Results.Forbid();
+                var permissions = assignUserPermissionsDto.Permissions.Select(p => p.PermissionId).Distinct().ToArray();
+                var roles = assignUserPermissionsDto.Permissions.Select(p => p.RoleId).Distinct().ToArray();
+                if (await db.Permissions.CountAsync(p => permissions.Contains(p.Id) && !p.IsGlobal) != permissions.Length ||
+                    await db.Roles.CountAsync(r => roles.Contains(r.Id) && !r.IsGlobal) != roles.Length)
+                    return Results.Forbid();
+            }
             logger.LogInformation("Editing permissions for UserId {UserId}", userId);
 
             var result = await userRepository.AssignUserPermissions(userId, assignUserPermissionsDto.Permissions);

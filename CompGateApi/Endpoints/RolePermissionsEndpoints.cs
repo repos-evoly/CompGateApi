@@ -18,7 +18,7 @@ namespace CompGateApi.Endpoints
         {
             var users = app
                 .MapGroup("/api/users")
-                .RequireAuthorization("RequireCompanyUser");
+                .RequireAuthorization("VerifiedUser");
 
             // ── ROLE CRUD ─────────────────────────────────────────────────
             users.MapGet("/roles", GetRoles)
@@ -30,31 +30,31 @@ namespace CompGateApi.Endpoints
                  .Produces<RoleDto>(200)
                  .Produces(404);
 
-            users.MapPost("/roles", CreateRole)
+            users.MapPost("/roles", CreateRole).RequireAuthorization("RequireAdminUser")
                  .WithName("CreateRole")
                  .Accepts<RoleCreateDto>("application/json")
                  .Produces<RoleDto>(201)
                  .Produces(400);
 
-            users.MapPut("/roles/{roleId:int}", UpdateRole)
+            users.MapPut("/roles/{roleId:int}", UpdateRole).RequireAuthorization("RequireAdminUser")
                  .WithName("UpdateRole")
                  .Accepts<RoleUpdateDto>("application/json")
                  .Produces<RoleDto>(200)
                  .Produces(400)
                  .Produces(404);
             // POST alias for role update
-            users.MapPost("/roles/{roleId:int}/update", UpdateRole)
+            users.MapPost("/roles/{roleId:int}/update", UpdateRole).RequireAuthorization("RequireAdminUser")
                  .Accepts<RoleUpdateDto>("application/json")
                  .Produces<RoleDto>(200)
                  .Produces(400)
                  .Produces(404);
 
-            users.MapDelete("/roles/{roleId:int}", DeleteRole)
+            users.MapDelete("/roles/{roleId:int}", DeleteRole).RequireAuthorization("RequireAdminUser")
                  .WithName("DeleteRole")
                  .Produces(204)
                  .Produces(404);
             // POST alias for role delete
-            users.MapPost("/roles/{roleId:int}/delete", DeleteRole)
+            users.MapPost("/roles/{roleId:int}/delete", DeleteRole).RequireAuthorization("RequireAdminUser")
                  .Produces(204)
                  .Produces(404);
 
@@ -63,13 +63,13 @@ namespace CompGateApi.Endpoints
                 .WithName("GetPermissionsByRole")
                 .Produces<RolePermissionsOverviewDto>(200);
 
-            users.MapPut("/roles/{roleId:int}/permissions", AssignPermissionsToRole)
+            users.MapPut("/roles/{roleId:int}/permissions", AssignPermissionsToRole).RequireAuthorization("RequireAdminUser")
                  .WithName("AssignPermissionsToRole")
                  .Accepts<AssignRolePermissionsDto>("application/json")
                  .Produces(200)
                  .Produces(400);
             // POST alias for assign permissions
-            users.MapPost("/roles/{roleId:int}/permissions/update", AssignPermissionsToRole)
+            users.MapPost("/roles/{roleId:int}/permissions/update", AssignPermissionsToRole).RequireAuthorization("RequireAdminUser")
                  .Accepts<AssignRolePermissionsDto>("application/json")
                  .Produces(200)
                  .Produces(400);
@@ -83,31 +83,31 @@ namespace CompGateApi.Endpoints
                  .WithName("GetPermissionsByGlobal")
                  .Produces<List<PermissionDto>>(200);
 
-            users.MapPost("/permissions", CreatePermission)
+            users.MapPost("/permissions", CreatePermission).RequireAuthorization("RequireAdminUser")
                 .WithName("CreatePermission")
                 .Accepts<PermissionCreateDto>("application/json")
                 .Produces<PermissionDto>(201)
                 .Produces(400);
 
-            users.MapPut("/permissions/{permissionId:int}", UpdatePermission)
+            users.MapPut("/permissions/{permissionId:int}", UpdatePermission).RequireAuthorization("RequireAdminUser")
                  .WithName("UpdatePermission")
                  .Accepts<PermissionUpdateDto>("application/json")
                  .Produces<PermissionDto>(200)
                  .Produces(400)
                  .Produces(404);
             // POST alias for permission update
-            users.MapPost("/permissions/{permissionId:int}/update", UpdatePermission)
+            users.MapPost("/permissions/{permissionId:int}/update", UpdatePermission).RequireAuthorization("RequireAdminUser")
                  .Accepts<PermissionUpdateDto>("application/json")
                  .Produces<PermissionDto>(200)
                  .Produces(400)
                  .Produces(404);
 
-            users.MapDelete("/permissions/{permissionId:int}", DeletePermission)
+            users.MapDelete("/permissions/{permissionId:int}", DeletePermission).RequireAuthorization("RequireAdminUser")
                  .WithName("DeletePermission")
                  .Produces(204)
                  .Produces(404);
             // POST alias for permission delete
-            users.MapPost("/permissions/{permissionId:int}/delete", DeletePermission)
+            users.MapPost("/permissions/{permissionId:int}/delete", DeletePermission).RequireAuthorization("RequireAdminUser")
                  .Produces(204)
                  .Produces(404);
         }

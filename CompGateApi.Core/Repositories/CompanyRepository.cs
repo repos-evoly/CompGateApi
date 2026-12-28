@@ -120,7 +120,6 @@ namespace CompGateApi.Core.Repositories
                 using var authResp = await authClient.PostAsJsonAsync("api/auth/register", authPayload);
 
                 var body = await authResp.Content.ReadAsStringAsync();
-                _logger.LogInformation("AuthApi replied {Status}: {Body}", authResp.StatusCode, body);
 
                 if (!authResp.IsSuccessStatusCode)
                     return new CompanyRegistrationResult

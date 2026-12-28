@@ -495,7 +495,6 @@ namespace CompGateApi.Endpoints
             IValidator<CheckRequestCreateDto> validator,
             ILogger<CheckRequestEndpoints> log)
         {
-            log.LogInformation("UpdateCompanyRequest payload: {@Dto}", dto);
 
             var validation = await validator.ValidateAsync(dto);
             if (!validation.IsValid)

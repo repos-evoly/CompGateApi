@@ -1,3 +1,4 @@
+using CompanyGateway.Security;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
@@ -15,6 +16,7 @@ using CompGateApi.Data.Context;
 using CompGateApi.Data.Models;
 using CompGateApi.Data.Repositories;
 using CompGateApi.Endpoints;
+using CompGateApi.Extensions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -28,7 +30,7 @@ namespace CompGateApi.Tests;
 
 public sealed class CompanyWebAccessTests
 {
-    private const string Key = "company-web-access-test-key-at-least-thirty-two-bytes";
+    private static readonly System.Security.Cryptography.RSA Key = System.Security.Cryptography.RSA.Create(2048);
     private const string Issuer = "issuer-test";
     private const string SessionAudience = "session-test";
 
@@ -66,7 +68,7 @@ public sealed class CompanyWebAccessTests
         Assert.Equal(HttpStatusCode.Forbidden, nonAdmin.StatusCode);
         using var expired = await fixture.Send(HttpMethod.Get, address, Token("information", expired: true));
         Assert.Equal(HttpStatusCode.Unauthorized, expired.StatusCode);
-        using var banking = await fixture.Send(HttpMethod.Get, "/banking-test", Token("information"));
+        using var banking = await fixture.Send(HttpMethod.Get, "/api/banking-test", Token("information"));
         Assert.Equal(HttpStatusCode.Unauthorized, banking.StatusCode);
         using var read = await fixture.Send(HttpMethod.Get, address, Token("information"));
         var result = await read.Content.ReadFromJsonAsync<JsonElement>();
@@ -125,38 +127,143 @@ public sealed class CompanyWebAccessTests
         var now = DateTime.UtcNow;
         var claims = new[]
         {
-            new Claim("sub", user), new Claim("company_code", "123456"),
+            new Claim("browser_key", WebClient.Browser), new Claim("sub", user), new Claim("company_code", "123456"),
             new Claim(CompanyWebAccessAuthentication.ScopeClaim, scope)
         };
         return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
             Issuer, CompanyWebAccessAuthentication.Audience, claims, now.AddMinutes(-2),
             now.AddMinutes(expired ? -1 : 10),
-            new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Key)), SecurityAlgorithms.HmacSha256)));
+            new SigningCredentials(new RsaSecurityKey(Key), SecurityAlgorithms.RsaSha256)));
+    }
+
+    [Fact]
+    public async Task UnavailableAuditStorageStopsAuthenticatedWriteBeforeHandlerRuns()
+    {
+        await using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var pipeline = new ApplicationBuilder(services);
+        pipeline.UseAuditBeforeWrite();
+        var called = false;
+        pipeline.Run(_ => { called = true; return Task.CompletedTask; });
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Method = "POST";
+        context.Request.Path = "/api/test-write";
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim("nameid", "42") }, "Bearer"));
+        await pipeline.Build()(context);
+        Assert.Equal(503, context.Response.StatusCode);
+        Assert.False(called);
+    }
+
+    [Theory]
+    [InlineData(204, true, 204)]
+    [InlineData(401, true, 401)]
+    [InlineData(503, true, 503)]
+    [InlineData(204, false, 401)]
+    public async Task SessionAndPermissionChecksAreMandatory(int upstream, bool withSession, int expected)
+    {
+        await using var fixture = await Fixture.Start(RegistrationStatus.Approved, upstream);
+        string Issue(int user)
+        {
+            var claims = new List<Claim> {
+                new("browser_key", WebClient.Browser), new("nameid", user.ToString()), new("jti", Guid.NewGuid().ToString("N")),
+                new("client_type", "web"), new("token_use", "access"), new("mfa", "totp")
+            };
+            if (withSession) claims.Add(new("sessionId", Guid.NewGuid().ToString("N")));
+            var token = new JwtSecurityToken(Issuer, SessionAudience, claims, DateTime.UtcNow.AddSeconds(-1),
+                DateTime.UtcNow.AddMinutes(5), new SigningCredentials(new RsaSecurityKey(Key), SecurityAlgorithms.RsaSha256));
+            token.Header["typ"] = "at+jwt";
+            return new JwtSecurityTokenHandler().WriteToken(token);
+        }
+        var bearer = Issue(42);
+        using var result = await fixture.Send(HttpMethod.Post, "/api/test-write", bearer);
+        Assert.Equal(expected, (int)result.StatusCode);
+        await using var scope = fixture.App.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<CompGateApiDbContext>();
+        var logs = await db.AuditLogs.ToListAsync();
+        Assert.Equal(expected == 204 ? 2 : 1, logs.Count);
+        Assert.Contains(logs, row => row.StatusCode == expected);
+        Assert.All(logs, row => { Assert.Null(row.RequestBody); Assert.Null(row.ResponseBody); });
+        if (expected != 204) return;
+        Assert.Contains(logs, row => row.AuthUserId == 42 && row.CompanyId == 1 && row.SessionCorrelationId?.Length == 64);
+        using var copied = new HttpClient { BaseAddress = new Uri(fixture.App.Urls.Single()) };
+        copied.DefaultRequestHeaders.Authorization = new("Bearer", bearer);
+        using var unsigned = await copied.PostAsync("/api/test-write", null);
+        Assert.Equal(HttpStatusCode.Unauthorized, unsigned.StatusCode);
+        using var denied = await fixture.Send(HttpMethod.Post, "/api/test-write", Issue(43));
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        await fixture.SetStatus(RegistrationStatus.UnderReview);
+        using var blocked = await fixture.Send(HttpMethod.Post, "/api/test-write", bearer);
+        Assert.Equal(HttpStatusCode.Unauthorized, blocked.StatusCode);
+    }
+
+    private sealed class SessionStub(int status) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.True(request.Headers.Contains(BrowserRelay.Header));
+            if (request.RequestUri!.AbsolutePath == "/api/auth/browser-proof/consume")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+            Assert.Equal("/api/auth/session/validate", request.RequestUri!.AbsolutePath);
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+            return Task.FromResult(new HttpResponseMessage((HttpStatusCode)status));
+        }
+    }
+
+    private sealed class WebClient : DelegatingHandler
+    {
+        public static readonly string Secret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        public static readonly string Browser = new string('a', 64);
+        public bool SendProof { get; set; } = true;
+        public string Key { get; set; } = Browser;
+        public string? Reuse { get; set; }
+        public string? Last { get; private set; }
+        public WebClient() : base(new HttpClientHandler()) { }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (SendProof)
+            {
+                var relay = new BrowserRelay(DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(), Guid.NewGuid().ToString("N"), Key);
+                var bytes = request.Content == null ? Array.Empty<byte>() : await request.Content.ReadAsByteArrayAsync(ct);
+                Last = Reuse ?? relay.Sign(Secret, "gate", request.Method.Method, request.RequestUri!.PathAndQuery,
+                    request.Content?.Headers.ContentType?.ToString() ?? "", request.Headers.Authorization?.Parameter ?? "",
+                    System.Security.Cryptography.SHA256.HashData(bytes));
+                request.Headers.Add(BrowserRelay.Header, Last);
+            }
+            return await base.SendAsync(request, ct);
+        }
     }
 
     private sealed class Fixture(WebApplication app, HttpClient client) : IAsyncDisposable
     {
         public WebApplication App => app;
 
-        public static async Task<Fixture> Start(RegistrationStatus status)
+        public static async Task<Fixture> Start(RegistrationStatus status, int upstream = 204)
         {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
             builder.Logging.ClearProviders();
+            builder.Configuration["BrowserProof:RelayKey"] = WebClient.Secret;
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             var database = Guid.NewGuid().ToString();
             builder.Services.AddDbContext<CompGateApiDbContext>(options => options.UseInMemoryDatabase(database));
-            builder.Services.RegisterAuths(Issuer, SessionAudience, Key);
+            builder.Services.RegisterAuths(Issuer, SessionAudience, Key.ExportSubjectPublicKeyInfoPem());
+            builder.Services.AddHttpContextAccessor();
+            builder.Services.AddHttpClient("AuthApi", c => c.BaseAddress = new Uri("http://auth.example.test/"))
+                .AddHttpMessageHandler(sp => new BrowserRelayHandler(sp.GetRequiredService<IHttpContextAccessor>(), builder.Configuration, "auth"))
+                .ConfigurePrimaryHttpMessageHandler(() => new SessionStub(upstream));
             builder.Services.AddHttpClient("BankApi", c => c.BaseAddress = new Uri("http://bank.example.test/"))
                 .ConfigurePrimaryHttpMessageHandler(() => new BankStub());
             builder.Services.AddScoped<IUserRepository, UserRepository>();
             builder.Services.AddScoped<IAttachmentRepository, AttachmentRepository>();
             builder.Services.AddSingleton<IMapper>(new MapperConfiguration(c => c.CreateMap<Attachment, AttachmentDto>()).CreateMapper());
             var app = builder.Build();
+            app.UseAuditLogging();
             app.UseAuthentication();
             app.UseAuthorization();
+            app.UseAuditBeforeWrite();
             app.UseAlways200ResponseWrapper();
+            app.MapPost("/api/test-write", () => Results.NoContent()).WithMetadata(new FinancialPermission("canPostTransfer"))
+                .RequireAuthorization("RequireCompanyUser", "FinancialPermission");
             new CompanyWebAccessEndpoints().RegisterEndpoints(app);
-            app.MapGet("/banking-test", () => Results.NoContent()).RequireAuthorization("RequireCompanyUser");
+            app.MapGet("/api/banking-test", () => Results.NoContent()).RequireAuthorization("RequireCompanyUser");
 
             await using (var scope = app.Services.CreateAsyncScope())
             {
@@ -172,7 +279,7 @@ public sealed class CompanyWebAccessTests
             }
 
             await app.StartAsync();
-            return new Fixture(app, new HttpClient { BaseAddress = new Uri(app.Urls.Single()) });
+            return new Fixture(app, new HttpClient(new WebClient()) { BaseAddress = new Uri(app.Urls.Single()) });
         }
 
         public async Task<HttpResponseMessage> Send(HttpMethod method, string path, string? token = null, HttpContent? body = null)

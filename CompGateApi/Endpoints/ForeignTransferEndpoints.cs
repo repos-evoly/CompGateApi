@@ -287,7 +287,6 @@ namespace CompGateApi.Endpoints
     IUserRepository userRepo,
     ILogger<ForeignTransferEndpoints> log)
         {
-            log.LogInformation("UpdateMyRequest payload: {@Dto}", dto);
 
             // auth
             var authId = GetAuthUserId(ctx);
