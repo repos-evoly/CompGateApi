@@ -333,7 +333,6 @@ namespace CompGateApi.Endpoints
             IValidator<CertifiedBankStatementRequestCreateDto> validator,
             ILogger<CertifiedBankStatementRequestEndpoints> log)
         {
-            log.LogInformation("UpdateCompanyRequest payload: {@Dto}", dto);
 
             var validation = await validator.ValidateAsync(dto);
             if (!validation.IsValid)

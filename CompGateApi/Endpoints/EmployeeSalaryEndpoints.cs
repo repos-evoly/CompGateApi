@@ -1,3 +1,4 @@
+using CompGateApi.Core.Startup;
 // CompGateApi.Endpoints/EmployeeSalaryEndpoints.cs
 using System.Security.Claims;
 using CompGateApi.Abstractions;
@@ -40,16 +41,23 @@ namespace CompGateApi.Endpoints
                          GetSalaryEntryById);
 
             group.MapGet("/salarycycles", GetSalaryCycles);
-            group.MapPost("/salarycycles", CreateSalaryCycle);
+            group.MapPost("/salarycycles", CreateSalaryCycle)
+                .WithMetadata(new FinancialPermission("canCreateOrEditSalaryCycle")).RequireAuthorization("FinancialPermission");
             group.MapDelete("/salarycycles/{id:int}", DeleteDraftSalaryCycle);
-            group.MapPost("/salarycycles/{id:int}/post", PostSalaryCycle);
-            group.MapPost("/salarycycles/{id:int}/repost", RepostFailedEntries);
+            group.MapPost("/salarycycles/{id:int}/post", PostSalaryCycle)
+                .WithMetadata(new FinancialPermission("canPostSalaryCycle")).RequireAuthorization("FinancialPermission");
+            group.MapPost("/salarycycles/{id:int}/repost", RepostFailedEntries)
+                .WithMetadata(new FinancialPermission("canPostSalaryCycle")).RequireAuthorization("FinancialPermission");
             group.MapGet("/salarycycles/{id:int}/entries/failed", GetFailedEntries);
-            group.MapPost("/salarycycles/{cycleId:int}/entries/{entryId:int}/edit", EditEntryAndEmployee);
-            group.MapPost("/salarycycles/{id:int}/entries/add", AddEntriesToPostedSalaryCycle);
+            group.MapPost("/salarycycles/{cycleId:int}/entries/{entryId:int}/edit", EditEntryAndEmployee)
+                .WithMetadata(new FinancialPermission("canCreateOrEditSalaryCycle")).RequireAuthorization("FinancialPermission");
+            group.MapPost("/salarycycles/{id:int}/entries/add", AddEntriesToPostedSalaryCycle)
+                .WithMetadata(new FinancialPermission("canPostSalaryCycle")).RequireAuthorization("FinancialPermission");
             // in RegisterEndpoints
-            group.MapPut("/salarycycles/{id:int}", SaveSalaryCycle);
-            group.MapPost("/salarycycles/{id:int}/update", SaveSalaryCycle); // POST alias
+            group.MapPut("/salarycycles/{id:int}", SaveSalaryCycle)
+                .WithMetadata(new FinancialPermission("canCreateOrEditSalaryCycle")).RequireAuthorization("FinancialPermission");
+            group.MapPost("/salarycycles/{id:int}/update", SaveSalaryCycle)
+                .WithMetadata(new FinancialPermission("canCreateOrEditSalaryCycle")).RequireAuthorization("FinancialPermission"); // POST alias
 
 
             var admin = app.MapGroup("/api/admin/salarycycles")

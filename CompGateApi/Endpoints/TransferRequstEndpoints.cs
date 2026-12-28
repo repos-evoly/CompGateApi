@@ -1,3 +1,4 @@
+using CompGateApi.Core.Startup;
 using System.Security.Claims;
 using System.Text.Json;
 using AutoMapper;
@@ -32,12 +33,14 @@ namespace CompGateApi.Endpoints
                      .Produces(404);
 
             transfers.MapPost("/", CreateTransfer)
+                .WithMetadata(new FinancialPermission("canCreateTransfer")).RequireAuthorization("FinancialPermission")
                      .Accepts<TransferRequestCreateDto>("application/json")
                      .Produces<TransferRequestDto>(201)
                      .Produces(400)
                      .Produces(401);
 
             transfers.MapPost("/{id:int}/post", ExecuteTransfer)
+                .WithMetadata(new FinancialPermission("canPostTransfer")).RequireAuthorization("FinancialPermission")
                      .Produces(200)
                      .Produces(400)
                      .Produces(401)
@@ -266,6 +269,7 @@ namespace CompGateApi.Endpoints
                 ctx.RequestAborted);
             await transaction.CommitAsync(ctx.RequestAborted);
 
+            ctx.Items["TransactionId"] = result.Entity!.Id;
             var dtoResult = mapper.Map<TransferRequestDto>(result.Entity!);
 
             return Results.Ok(new
@@ -405,6 +409,8 @@ namespace CompGateApi.Endpoints
                 return Results.NotFound();
 
             var exec = await repo.ExecuteAsync(id, me.UserId, me.CompanyId.Value, token, ctx.RequestAborted);
+            ctx.Items["TransactionId"] = id;
+            ctx.Items["BankReference"] = exec.Entity?.BankReference;
             if (!exec.Success)
                 return Results.BadRequest(exec.Error);
 

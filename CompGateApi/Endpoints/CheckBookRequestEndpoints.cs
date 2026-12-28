@@ -267,7 +267,6 @@ namespace CompGateApi.Endpoints
             IValidator<CheckBookRequestCreateDto> validator,
             ILogger<CheckBookRequestEndpoints> log)
         {
-            log.LogInformation("CreateMyRequest called. Payload={@Dto}", dto);
 
             // Validate payload
             var validation = await validator.ValidateAsync(dto);
@@ -360,7 +359,6 @@ namespace CompGateApi.Endpoints
     IValidator<CheckBookRequestCreateDto> validator,
     ILogger<CheckBookRequestEndpoints> log)
         {
-            log.LogInformation("UpdateMyRequest payload: {@Dto}", dto);
 
             var validation = await validator.ValidateAsync(dto);
             if (!validation.IsValid)

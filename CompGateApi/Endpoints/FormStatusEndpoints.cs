@@ -20,7 +20,7 @@ namespace CompGateApi.Endpoints
             var statuses = app
                 .MapGroup("/api/formstatuses")
                 .WithTags("FormStatuses")
-                .RequireAuthorization("RequireCompanyUser");
+                .RequireAuthorization("VerifiedUser");
 
             statuses.MapGet("/", GetFormStatuses)
                     .WithName("GetFormStatuses")
@@ -31,28 +31,28 @@ namespace CompGateApi.Endpoints
                     .Produces<FormStatusDto>(200)
                     .Produces(404);
 
-            statuses.MapPost("/", CreateFormStatus)
+            statuses.MapPost("/", CreateFormStatus).RequireAuthorization("RequireAdminUser")
                     .WithName("CreateFormStatus")
                     .Accepts<FormStatusCreateDto>("application/json")
                     .Produces<FormStatusDto>(201);
 
-            statuses.MapPut("/{id:int}", UpdateFormStatus)
+            statuses.MapPut("/{id:int}", UpdateFormStatus).RequireAuthorization("RequireAdminUser")
                     .WithName("UpdateFormStatus")
                     .Accepts<FormStatusUpdateDto>("application/json")
                     .Produces<FormStatusDto>(200)
                     .Produces(404);
             // POST alias for update
-            statuses.MapPost("/{id:int}/update", UpdateFormStatus)
+            statuses.MapPost("/{id:int}/update", UpdateFormStatus).RequireAuthorization("RequireAdminUser")
                     .Accepts<FormStatusUpdateDto>("application/json")
                     .Produces<FormStatusDto>(200)
                     .Produces(404);
 
-            statuses.MapDelete("/{id:int}", DeleteFormStatus)
+            statuses.MapDelete("/{id:int}", DeleteFormStatus).RequireAuthorization("RequireAdminUser")
                     .WithName("DeleteFormStatus")
                     .Produces(200)
                     .Produces(404);
             // POST alias for delete
-            statuses.MapPost("/{id:int}/delete", DeleteFormStatus)
+            statuses.MapPost("/{id:int}/delete", DeleteFormStatus).RequireAuthorization("RequireAdminUser")
                     .Produces(200)
                     .Produces(404);
         }

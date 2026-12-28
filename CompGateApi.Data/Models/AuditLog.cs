@@ -5,10 +5,29 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace CompGateApi.Data.Models
 {
     [Table("AuditLogs")]
+    [Microsoft.EntityFrameworkCore.Index(nameof(CorrelationId))]
+    [Microsoft.EntityFrameworkCore.Index(nameof(SessionCorrelationId))]
     public class AuditLog : Auditable
     {
         [Key]
         public long Id { get; set; }
+
+        [MaxLength(64)] public string? CorrelationId { get; set; }
+        [MaxLength(64)] public string? SessionCorrelationId { get; set; }
+        [MaxLength(64)] public string? TokenId { get; set; }
+        public int? LoginEventId { get; set; }
+        [MaxLength(64)] public string? ClientIpAddress { get; set; }
+        public int? ClientPort { get; set; }
+        [MaxLength(128)] public string? WafRequestId { get; set; }
+        [MaxLength(16)] public string? ClientType { get; set; }
+        [MaxLength(64)] public string? DeviceCorrelationId { get; set; }
+        public DateTimeOffset? MfaVerifiedAt { get; set; }
+        [MaxLength(64)] public string? AuthenticationStatus { get; set; }
+        [MaxLength(64)] public string? AuthorizationStatus { get; set; }
+        [MaxLength(64)] public string? BusinessOutcome { get; set; }
+        [MaxLength(64)] public string? TransactionId { get; set; }
+        [MaxLength(128)] public string? BankReference { get; set; }
+        [MaxLength(64)] public string? FailureCode { get; set; }
 
         public int? AuthUserId { get; set; }
         public int? AppUserId { get; set; }

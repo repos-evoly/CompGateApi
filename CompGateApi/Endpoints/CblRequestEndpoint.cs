@@ -98,9 +98,6 @@ namespace CompGateApi.Endpoints
             [FromQuery] string? searchTerm = null,
             [FromQuery] string? searchBy = null)
         {
-            log.LogInformation("GetMyRequests: Authenticated={IsAuth}, Claims={Claims}",
-                ctx.User.Identity?.IsAuthenticated == true,
-                string.Join(";", ctx.User.Claims.Select(c => $"{c.Type}={c.Value}")));
 
             try
             {

@@ -98,8 +98,6 @@ namespace CompGateApi.Endpoints
             [FromQuery] int page = 1,
             [FromQuery] int limit = 50)
         {
-            log.LogInformation("GetMyRequests called. Claims:\n{Claims}",
-                string.Join("\n", ctx.User.Claims.Select(c => $"{c.Type}={c.Value}")));
 
             // authenticate user
             var authId = GetAuthUserId(ctx);
@@ -203,7 +201,6 @@ namespace CompGateApi.Endpoints
             IValidator<RtgsRequestCreateDto> validator,
             ILogger<RtgsRequestEndpoints> log)
         {
-            log.LogInformation("CreateMyRequest payload: {@Dto}", dto);
             var res = await validator.ValidateAsync(dto);
             if (!res.IsValid)
                 return Results.BadRequest(res.Errors.Select(e => e.ErrorMessage));
@@ -278,7 +275,6 @@ namespace CompGateApi.Endpoints
     IUserRepository userRepo,
     ILogger<RtgsRequestEndpoints> log)
         {
-            log.LogInformation("UpdateMyRequest payload: {@Dto}", dto);
 
             // authenticate
             var authId = GetAuthUserId(ctx);

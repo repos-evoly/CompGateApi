@@ -1,3 +1,5 @@
+using CompanyGateway.Security;
+using Microsoft.AspNetCore.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -43,7 +45,7 @@ namespace CompGateApi.Core.Startup
     {
       var issuer = builder.Configuration["Jwt:Issuer"] ?? throw new ArgumentNullException("Jwt:Issuer is missing in configuration.");
       var audience = builder.Configuration["Jwt:Audience"] ?? throw new ArgumentNullException("Jwt:Audience is missing in configuration.");
-      var jwtKey = builder.Configuration["Jwt:Key"] ?? throw new ArgumentNullException("Jwt:Key is missing in configuration.");
+      var jwtKey = builder.Configuration["Jwt:PublicKeyPem"] ?? throw new ArgumentNullException("Jwt:PublicKeyPem is missing in configuration.");
 
       builder.Services.RegisterCors();
       builder.Services.RegisterSwagger();
@@ -131,6 +133,14 @@ namespace CompGateApi.Core.Startup
            string audience,
            string jwtKey)
     {
+      if (!jwtKey.StartsWith("-----BEGIN PUBLIC KEY-----", StringComparison.Ordinal))
+        throw new InvalidOperationException("Expected the CompAuth public verification key.");
+      var rsa = System.Security.Cryptography.RSA.Create();
+      rsa.ImportFromPem(jwtKey);
+      if (rsa.KeySize < 2048) throw new InvalidOperationException("Invalid verification key length.");
+      var verificationKey = new RsaSecurityKey(rsa) {
+        KeyId = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(rsa.ExportSubjectPublicKeyInfo()))
+      };
       // keep "nameid" and "role" as-is
       JwtSecurityTokenHandler.DefaultInboundClaimTypeMap.Clear();
       JwtSecurityTokenHandler.DefaultMapInboundClaims = false;
@@ -158,9 +168,11 @@ namespace CompGateApi.Core.Startup
           ValidateAudience = true,
           ValidAudience = audience,
           ValidateIssuerSigningKey = true,
-          IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+          IssuerSigningKey = verificationKey,
           ValidateLifetime = true,
-          ClockSkew = TimeSpan.FromSeconds(30)
+          ValidAlgorithms = new[] { SecurityAlgorithms.RsaSha256 },
+          ValidTypes = new[] { "at+jwt" },
+          ClockSkew = TimeSpan.Zero
         };
 
         options.Events = new JwtBearerEvents
@@ -172,48 +184,106 @@ namespace CompGateApi.Core.Startup
                     ctx.Token = hdr.Substring("Bearer ".Length).Trim();
                   return Task.CompletedTask;
                 },
+          OnChallenge = async ctx =>
+          {
+            if (ctx.HttpContext.Items.ContainsKey("SessionCheckUnavailable"))
+            {
+              ctx.HandleResponse();
+              ctx.Response.StatusCode = 503;
+              await ctx.Response.WriteAsJsonAsync(new { message = "Session validation unavailable. Please retry." });
+            }
+          },
           OnAuthenticationFailed = ctx =>
                 {
                   var logger = ctx.HttpContext.RequestServices
                                        .GetRequiredService<ILoggerFactory>()
                                        .CreateLogger("JwtBearer");
-                  logger.LogError(ctx.Exception, "JWT authentication failed");
+                  logger.LogWarning("Access token rejected ({Reason})", ctx.Exception.GetType().Name);
                   return Task.CompletedTask;
-                },
+          },
           OnTokenValidated = async ctx =>
-         {
-           var logger = ctx.HttpContext.RequestServices
-                                .GetRequiredService<ILoggerFactory>()
-                                .CreateLogger("JwtBearer");
-
-           // pull out all of the "role" claims
-           var roles = ctx.Principal?
-               .FindAll(ctx.Options.TokenValidationParameters.RoleClaimType ?? "role")
-               .Select(c => c.Value)
-               .ToArray()
-             ?? Array.Empty<string>();
-
-           logger.LogInformation("Token validated. Roles = {Roles}", string.Join(", ", roles));
-           if (ctx.Principal?.HasClaim(claim => claim.Type == "sessionId") == true &&
-               !await CompAuthSessionValidation.CheckAsync(ctx.HttpContext))
-             ctx.Fail("CompAuth session is unavailable or inactive.");
-         }
-
-
+          {
+            var principal = ctx.Principal!;
+            var http = ctx.HttpContext;
+            var channel = principal.FindFirst("client_type")?.Value;
+            if (channel == "web")
+            {
+              var key = principal.FindFirst("browser_key")?.Value;
+              if (string.IsNullOrEmpty(key) || await BrowserRelay.VerifyAsync(http, "gate", key) is not { } browser)
+              {
+                http.Items["BrowserProofRejected"] = true;
+                ctx.Fail("Browser proof required.");
+                return;
+              }
+              http.Items[BrowserRelay.Verified] = browser;
+            }
+            if (channel is not ("admin" or "web" or "mobile") ||
+                !int.TryParse(principal.FindFirst("nameid")?.Value, out var id) ||
+                !Guid.TryParseExact(principal.FindFirst("sessionId")?.Value, "N", out _) ||
+                !Guid.TryParseExact(principal.FindFirst("jti")?.Value, "N", out _) ||
+                !principal.HasClaim("mfa", "totp") || !principal.HasClaim("token_use", "access") ||
+                !await CompAuthSessionValidation.CheckAsync(http))
+            {
+              ctx.Fail("Invalid or unavailable session.");
+              return;
+            }
+            http.Items["BrowserValidated"] = true;
+            var db = http.RequestServices.GetRequiredService<CompGateApiDbContext>();
+            var user = await db.Users.AsNoTracking().Where(u => u.AuthUserId == id && u.IsActive &&
+                (channel == "admin" ? u.CompanyId == null && u.Role.IsGlobal :
+                 u.Company != null && u.Company.IsActive &&
+                 u.Company.RegistrationStatus == CompGateApi.Data.Models.RegistrationStatus.Approved))
+              .Select(u => new { u.Id, u.CompanyId, u.IsCompanyAdmin }).SingleOrDefaultAsync(http.RequestAborted);
+            if (user == null || (http.Request.Path.StartsWithSegments("/api/admin") && channel != "admin"))
+            {
+              ctx.Fail("Account unavailable.");
+              return;
+            }
+            var required = http.GetEndpoint()?.Metadata.GetMetadata<FinancialPermission>();
+            if (required != null && user.CompanyId.HasValue && (user.IsCompanyAdmin ||
+                await (from assignment in db.UserRolePermissions
+                       join permission in db.Permissions on assignment.PermissionId equals permission.Id
+                       where assignment.UserId == user.Id && permission.NameAr.ToLower() == required.Name.ToLower()
+                       select assignment).AnyAsync(http.RequestAborted)))
+                http.Items["FinancialPermission"] = required.Name;
+            http.Items["AppUserId"] = user.Id;
+            http.Items["CompanyId"] = user.CompanyId;
+          }
         };
       })
       .AddJwtBearer(CompanyWebAccessAuthentication.Scheme, options =>
       {
         options.MapInboundClaims = false;
+        options.Events = new JwtBearerEvents
+        {
+          OnTokenValidated = async ctx =>
+          {
+            var principal = ctx.Principal!;
+            var scope = principal.FindFirst("company_access")?.Value;
+            if (scope is "sign-in" or "admin-sign-in") return;
+            var key = principal.FindFirst("browser_key")?.Value;
+            var http = ctx.HttpContext;
+            if (string.IsNullOrEmpty(key) || await BrowserRelay.VerifyAsync(http, "gate", key) is not { } browser)
+            {
+              http.Items["BrowserProofRejected"] = true;
+              ctx.Fail("Completion requires the original browser.");
+              return;
+            }
+            http.Items[BrowserRelay.Verified] = browser;
+            if (!await CompAuthSessionValidation.CheckAsync(http, completion: true))
+              ctx.Fail("Invalid or repeated completion request.");
+            else http.Items["BrowserValidated"] = true;
+          }
+        };
         options.TokenValidationParameters = new TokenValidationParameters
         {
           ValidIssuer = issuer,
           ValidateIssuer = true,
           ValidAudience = CompanyWebAccessAuthentication.Audience,
           ValidateAudience = true,
-          IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+          IssuerSigningKey = verificationKey,
           ValidateIssuerSigningKey = true,
-          ValidAlgorithms = new[] { SecurityAlgorithms.HmacSha256 },
+          ValidAlgorithms = new[] { SecurityAlgorithms.RsaSha256 },
           ValidateLifetime = true,
           ClockSkew = TimeSpan.Zero
         };
@@ -221,10 +291,16 @@ namespace CompGateApi.Core.Startup
 
       services.AddAuthorization(opts =>
       {
+        opts.AddPolicy("VerifiedUser", p => p.AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme)
+            .RequireAuthenticatedUser().RequireClaim("client_type", "admin", "web", "mobile"));
+        opts.AddPolicy("FinancialPermission", p => p.RequireAuthenticatedUser().RequireAssertion(ctx =>
+            ctx.Resource is Microsoft.AspNetCore.Http.HttpContext http &&
+            http.GetEndpoint()?.Metadata.GetMetadata<FinancialPermission>() is { } permission &&
+            http.Items["FinancialPermission"] as string == permission.Name));
         // company-level
         opts.AddPolicy("RequireCompanyUser", p =>
                   p.AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme)
-                   .RequireAuthenticatedUser());
+                   .RequireAuthenticatedUser().RequireClaim("client_type", "web", "mobile"));
 
         // Only COMPANY-ADMIN (CompanyManager) may manage employees
         opts.AddPolicy("RequireCompanyAdmin", p =>
@@ -247,10 +323,10 @@ namespace CompGateApi.Core.Startup
         // admin-level
         opts.AddPolicy("RequireAdminUser", p =>
                   p.AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme)
-                   .RequireAuthenticatedUser());
+                   .RequireAuthenticatedUser().RequireClaim("client_type", "admin"));
 
         opts.AddPolicy("AdminAccess", p =>
-                  p.RequireRole("SuperAdmin", "Admin", "Support", "Auditor"));
+                  p.RequireClaim("client_type", "admin").RequireRole("SuperAdmin", "Admin", "Support", "Auditor"));
       });
 
       return services;
@@ -374,12 +450,14 @@ namespace CompGateApi.Core.Startup
       var apisSection = env.IsDevelopment() ? "ExternalApisDev"
                        : env.IsStaging() ? "ExternalApisStaging"
                        : "ExternalApisProd";
-      var authBase = config[$"{apisSection}:AuthApiBase"] ?? "http://10.3.3.11/compauthapi/";
+      var authBase = config[$"{apisSection}:AuthApiBase"] ?? throw new InvalidOperationException("Missing CompAuth API base URL.");
       services.AddHttpClient("AuthApi", c =>
       {
         c.BaseAddress = new Uri(authBase);
         // (optional) c.DefaultRequestHeaders.Add("Accept", "application/json");
-      });
+      }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+        .AddHttpMessageHandler(sp => new BrowserRelayHandler(sp.GetRequiredService<IHttpContextAccessor>(),
+            sp.GetRequiredService<IConfiguration>(), "auth"));
 
       var bankBase = config[$"{apisSection}:BankApiBase"] ?? "http://10.3.3.11:7070";
       services.AddHttpClient("BankApi", client =>

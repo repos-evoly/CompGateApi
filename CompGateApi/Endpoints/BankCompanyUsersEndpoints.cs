@@ -12,7 +12,7 @@ public sealed class BankCompanyUsersEndpoints : IEndpoints
     public void RegisterEndpoints(WebApplication app)
     {
         var users = app.MapGroup("/api/admin/company-users")
-            .RequireAuthorization("RequireCompanyUser").RequireAuthorization(policy => policy.RequireRole("Admin", "SuperAdmin"));
+            .RequireAuthorization("RequireAdminUser").RequireAuthorization(policy => policy.RequireRole("Admin", "SuperAdmin"));
         users.MapGet("/", ListAsync);
         users.MapGet("/access", CheckAccessAsync);
     }

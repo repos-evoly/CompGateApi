@@ -112,14 +112,11 @@ namespace CompGateApi.Data.Repositories
                     }
                 };
 
-                _log.LogInformation("ðŸ“¤ CompanyGatewayPostTransfer payload: {Payload}",
-                    JsonSerializer.Serialize(payload));
 
                 var httpClient = _httpFactory.CreateClient("BankApi");
                 var resp = await httpClient.PostAsJsonAsync("/api/mobile/postTransfer", payload, ct);
                 var raw = await resp.Content.ReadAsStringAsync(ct);
 
-                _log.LogInformation("ðŸ“¥ CompanyGatewayPostTransfer response: {Raw}", raw);
 
                 if (!resp.IsSuccessStatusCode)
                     return Fail("Bank error: " + resp.StatusCode);
@@ -225,8 +222,6 @@ namespace CompGateApi.Data.Repositories
             var resp = await http.PostAsJsonAsync("/api/mobile/postTransfer", payload, ct);
             var raw = await resp.Content.ReadAsStringAsync(ct);
 
-            _log.LogInformation("ðŸ”„ Reverse payload: {Payload}", JsonSerializer.Serialize(payload));
-            _log.LogInformation("ðŸ”„ Reverse response: {Raw}", raw);
 
             if (!resp.IsSuccessStatusCode)
                 return (false, $"Bank error: {resp.StatusCode}");
