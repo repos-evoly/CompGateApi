@@ -520,7 +520,6 @@ public sealed class OnePayTransferService
             return OnePayServiceResult<OnePayTransferDto>.Fail("OnePay integration is not configured.", OnePayFailureKind.Unavailable);
 
         var existing = await _db.OnePayTransfers
-            .AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == user.CompanyId, cancellationToken);
         if (existing is null)
             return OnePayServiceResult<OnePayTransferDto>.Fail("OnePay transfer was not found.", OnePayFailureKind.NotFound);
@@ -532,11 +531,15 @@ public sealed class OnePayTransferService
             return OnePayServiceResult<OnePayTransferDto>.Fail(accountNoResult.Error!, OnePayFailureKind.BadRequest);
 
         var now = DateTimeOffset.UtcNow;
+        // Claim exactly the version reviewed by the authorization filter.
+        // Reload after ExecuteUpdate so the new provider state is tracked.
+        _db.Entry(existing).State = EntityState.Detached;
         var claimed = await _db.OnePayTransfers
             .Where(x =>
                 x.Id == id &&
                 x.CompanyId == user.CompanyId &&
                 x.Status == OnePayTransferStatus.PendingApproval &&
+                x.RowVersion == existing.RowVersion &&
                 x.ExecutionClaimedAt == null)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(x => x.Status, OnePayTransferStatus.PendingProviderResponse)

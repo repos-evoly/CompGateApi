@@ -37,6 +37,7 @@ namespace CompGateApi.Data.Context
               public DbSet<TransactionCategory> TransactionCategories => Set<TransactionCategory>();
 
               // ── REQUESTS ───────────────────────────────────────────────────────────
+              public DbSet<TransactionAuthorization> TransactionAuthorizations => Set<TransactionAuthorization>();
               public DbSet<TransferRequest> TransferRequests => Set<TransferRequest>();
               public DbSet<VisaRequest> VisaRequests => Set<VisaRequest>();
               public DbSet<ForeignTransfer> ForeignTransferRequests => Set<ForeignTransfer>();

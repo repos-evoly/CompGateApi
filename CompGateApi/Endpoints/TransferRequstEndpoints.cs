@@ -39,7 +39,7 @@ namespace CompGateApi.Endpoints
                      .Produces(400)
                      .Produces(401);
 
-            transfers.MapPost("/{id:int}/post", ExecuteTransfer)
+            transfers.MapPost("/{id:int}/post", ExecuteTransfer).RequireTransaction("internal")
                 .WithMetadata(new FinancialPermission("canPostTransfer")).RequireAuthorization("FinancialPermission")
                      .Produces(200)
                      .Produces(400)

@@ -64,8 +64,8 @@ public static class AuditLoggingExtensions
                 StatusCode = status ?? 0, DurationMs = duration,
                 AuthenticationStatus = authenticated ? "authenticated" : ctx.Request.Headers.ContainsKey("Authorization") ? "unverified" : "anonymous",
                 AuthorizationStatus = status is 401 or 403 ? "denied" : ctx.Items.ContainsKey("AuthorizedEndpoint") ? "passed" : "not_completed",
-                BusinessOutcome = status == null ? "started" : status >= 400 ? "http_error" : "http_completed",
-                FailureCode = ctx.Items["BrowserProofRejected"] is true ? "BROWSER_PROOF_REJECTED" : status >= 400 ? $"HTTP_{status}" : null,
+                BusinessOutcome = status == null ? "started" : ctx.Items.ContainsKey("TransactionFailure") ? "denied" : status >= 400 ? "http_error" : "http_completed",
+                FailureCode = ctx.Items["TransactionFailure"] as string ?? (ctx.Items["BrowserProofRejected"] is true ? "BROWSER_PROOF_REJECTED" : status >= 400 ? $"HTTP_{status}" : null),
                 TransactionId = long.TryParse(transaction, out _) ? transaction : null, BankReference = ctx.Items["BankReference"] as string ?? Activity.Current?.GetTagItem("bank.reference") as string
             });
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));

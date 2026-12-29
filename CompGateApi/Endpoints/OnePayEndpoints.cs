@@ -20,7 +20,7 @@ public sealed class OnePayEndpoints : IEndpoints
         onePay.MapGet("/transfers/{id:int}", GetTransfer);
         onePay.MapPost("/transfers/validate", ValidateTransfer);
         onePay.MapPost("/transfers", CreateTransfer);
-        onePay.MapPost("/transfers/{id:int}/approve", ApproveAndExecute);
+        onePay.MapPost("/transfers/{id:int}/approve", ApproveAndExecute).RequireTransaction("onepay");
         onePay.MapPost("/transfers/{id:int}/refresh-status", RefreshStatus);
     }
 

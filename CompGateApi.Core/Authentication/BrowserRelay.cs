@@ -28,11 +28,12 @@ public sealed record BrowserRelay(string Time, string Nonce, string Key)
         return i < 0 ? "" : target[i..];
     }
 
-    public string Sign(string secret, string service, string method, string path, string contentType, string token, byte[] bodyHash)
+    public string Sign(string secret, string service, string method, string path, string contentType, string token, byte[] bodyHash, string grant = "")
     {
         if (!Hex(secret, 64) || ApiPath(path).Length == 0) throw new InvalidOperationException("Missing browser relay configuration.");
         var message = string.Join("\n", "cg1", service, Time, Nonce, Key, method, ApiPath(path), contentType,
             Digest(token), Encode(bodyHash));
+        if (grant.Length != 0) message += "\n" + grant;
         var mac = HMACSHA256.HashData(Convert.FromHexString(secret), Encoding.UTF8.GetBytes(message));
         return string.Join(".", Time, Nonce, Key, Encode(mac));
     }
@@ -60,7 +61,7 @@ public sealed record BrowserRelay(string Time, string Nonce, string Key)
         try { hash = await SHA256.HashDataAsync(request.Body, http.RequestAborted); }
         finally { request.Body.Position = position; }
         var relay = new BrowserRelay(parts[0], parts[1], parts[2]);
-        var expected = relay.Sign(secret, service, request.Method, path, request.ContentType ?? "", token, hash);
+        var expected = relay.Sign(secret, service, request.Method, path, request.ContentType ?? "", token, hash, request.Headers["X-Transaction-Authorization"].ToString());
         return CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(expected), Encoding.ASCII.GetBytes(raw)) ? relay : null;
     }
 }
