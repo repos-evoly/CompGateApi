@@ -44,14 +44,14 @@ namespace CompGateApi.Endpoints
             group.MapPost("/salarycycles", CreateSalaryCycle)
                 .WithMetadata(new FinancialPermission("canCreateOrEditSalaryCycle")).RequireAuthorization("FinancialPermission");
             group.MapDelete("/salarycycles/{id:int}", DeleteDraftSalaryCycle);
-            group.MapPost("/salarycycles/{id:int}/post", PostSalaryCycle)
+            group.MapPost("/salarycycles/{id:int}/post", PostSalaryCycle).RequireTransaction("salary")
                 .WithMetadata(new FinancialPermission("canPostSalaryCycle")).RequireAuthorization("FinancialPermission");
-            group.MapPost("/salarycycles/{id:int}/repost", RepostFailedEntries)
+            group.MapPost("/salarycycles/{id:int}/repost", RepostFailedEntries).RequireTransaction("repost")
                 .WithMetadata(new FinancialPermission("canPostSalaryCycle")).RequireAuthorization("FinancialPermission");
             group.MapGet("/salarycycles/{id:int}/entries/failed", GetFailedEntries);
             group.MapPost("/salarycycles/{cycleId:int}/entries/{entryId:int}/edit", EditEntryAndEmployee)
                 .WithMetadata(new FinancialPermission("canCreateOrEditSalaryCycle")).RequireAuthorization("FinancialPermission");
-            group.MapPost("/salarycycles/{id:int}/entries/add", AddEntriesToPostedSalaryCycle)
+            group.MapPost("/salarycycles/{id:int}/entries/add", AddEntriesToPostedSalaryCycle).RequireTransaction("add")
                 .WithMetadata(new FinancialPermission("canPostSalaryCycle")).RequireAuthorization("FinancialPermission");
             // in RegisterEndpoints
             group.MapPut("/salarycycles/{id:int}", SaveSalaryCycle)

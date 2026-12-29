@@ -24,4 +24,7 @@
     <ProjectReference Include="..\CompGateApi.Core\CompGateApi.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="CompGateApi.Tests" />
+  </ItemGroup>
 </Project>

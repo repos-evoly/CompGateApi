@@ -530,7 +530,6 @@ public sealed class LyPayTransferService
             return LyPayServiceResult<LyPayTransferDto>.Fail("LyPay integration is not configured.", LyPayFailureKind.Unavailable);
 
         var existing = await _db.LyPayTransfers
-            .AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == user.CompanyId, cancellationToken);
         if (existing is null)
             return LyPayServiceResult<LyPayTransferDto>.Fail("LyPay transfer was not found.", LyPayFailureKind.NotFound);
@@ -542,11 +541,15 @@ public sealed class LyPayTransferService
             return LyPayServiceResult<LyPayTransferDto>.Fail(accountNoResult.Error!, LyPayFailureKind.BadRequest);
 
         var now = DateTimeOffset.UtcNow;
+        // Claim exactly the version reviewed by the authorization filter.
+        // Reload after ExecuteUpdate so the new provider state is tracked.
+        _db.Entry(existing).State = EntityState.Detached;
         var claimed = await _db.LyPayTransfers
             .Where(x =>
                 x.Id == id &&
                 x.CompanyId == user.CompanyId &&
                 x.Status == LyPayTransferStatus.PendingApproval &&
+                x.RowVersion == existing.RowVersion &&
                 x.ExecutionClaimedAt == null)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(x => x.Status, LyPayTransferStatus.PendingProviderResponse)

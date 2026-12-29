@@ -12,6 +12,7 @@ namespace CompGateApi.Core.Startup
     private static readonly string[] _skipPrefixes = new[]
     {
       "/swagger",
+      "/api/transaction-authorizations",
       "/notificationHub",
       "/api/mobile-internal",
       "/api/mobile-notifications",
@@ -45,7 +46,7 @@ namespace CompGateApi.Core.Startup
         memStream.Position = 0;
         var status = context.Response.StatusCode;
 
-        if (status >= 400)
+        if (status >= 400 && !context.Items.ContainsKey("TransactionFailure"))
         {
           var originalText = await new StreamReader(memStream, Encoding.UTF8).ReadToEndAsync();
           object? details = TryParseJson(originalText);

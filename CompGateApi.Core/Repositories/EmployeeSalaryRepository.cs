@@ -528,13 +528,21 @@ public class EmployeeSalaryRepository : IEmployeeSalaryRepository
 
         return _mapper.Map<SalaryCycleDto>(cycle);
     }
+    private async Task<SalaryCycle?> LoadPaymentCycle(int companyId, int cycleId)
+    {
+        // Do not merge newly inserted entries into a batch already reviewed
+        // in the current request. Other callers still need the full collection.
+        var cycle = await _db.SalaryCycles.Include(c => c.Company).ThenInclude(c => c.ServicePackage)
+            .FirstOrDefaultAsync(c => c.Id == cycleId && c.CompanyId == companyId);
+        if (cycle != null && !_db.Entry(cycle).Collection(c => c.Entries).IsLoaded)
+            await _db.Entry(cycle).Collection(c => c.Entries).Query().Include(e => e.Employee).LoadAsync();
+        return cycle;
+    }
+
     public async Task<SalaryCycleDto?> PostSalaryCycleAsync(int companyId, int cycleId, int postedBy)
     {
         // 1) Load cycle
-        var cycle = await _db.SalaryCycles
-            .Include(c => c.Entries).ThenInclude(e => e.Employee)
-            .Include(c => c.Company).ThenInclude(c => c.ServicePackage)
-            .FirstOrDefaultAsync(c => c.Id == cycleId && c.CompanyId == companyId);
+        var cycle = await LoadPaymentCycle(companyId, cycleId);
 
         if (cycle is null) return null;
         if (cycle.PostedAt != null) return null;
@@ -561,7 +569,7 @@ public class EmployeeSalaryRepository : IEmployeeSalaryRepository
 
         // 4) Load fixed fee pricing (TrxCatId = 17, Unit = 1)
         const int TRXCAT_SALARY_FIXED_FEE = 17;
-        var feePricing = await _db.Pricings.AsNoTracking()
+        var feePricing = await _db.Pricings
             .FirstOrDefaultAsync(p => p.TrxCatId == TRXCAT_SALARY_FIXED_FEE && p.Unit == 1);
         if (feePricing == null)
             throw new PayrollException("Pricing for salary fixed fee (TrxCatId=17, Unit=1) is not configured.");
@@ -1025,10 +1033,7 @@ public class EmployeeSalaryRepository : IEmployeeSalaryRepository
 
     public async Task<SalaryCycleDto?> RepostFailedEntriesAsync(int companyId, int cycleId, int postedBy, SalaryRepostIdsRequestDto dto)
     {
-        var cycle = await _db.SalaryCycles
-            .Include(c => c.Entries).ThenInclude(e => e.Employee)
-            .Include(c => c.Company).ThenInclude(c => c.ServicePackage)
-            .FirstOrDefaultAsync(c => c.Id == cycleId && c.CompanyId == companyId);
+        var cycle = await LoadPaymentCycle(companyId, cycleId);
 
         if (cycle is null) return null;
 
@@ -1040,7 +1045,7 @@ public class EmployeeSalaryRepository : IEmployeeSalaryRepository
             throw new PayrollException("Salary payments are not enabled for your service package.");
 
         const int TRXCAT_SALARY_FIXED_FEE = 17;
-        var feePricing = await _db.Pricings.AsNoTracking().FirstOrDefaultAsync(p => p.TrxCatId == TRXCAT_SALARY_FIXED_FEE && p.Unit == 1);
+        var feePricing = await _db.Pricings.FirstOrDefaultAsync(p => p.TrxCatId == TRXCAT_SALARY_FIXED_FEE && p.Unit == 1);
         if (feePricing == null) throw new PayrollException("Pricing for salary fixed fee is not configured.");
         var fixedFee = feePricing.Price ?? 0m;
         if (fixedFee <= 0m) throw new PayrollException("Invalid pricing: fixed fee must be greater than zero.");

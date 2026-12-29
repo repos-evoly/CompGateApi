@@ -20,7 +20,7 @@ public sealed class LyPayEndpoints : IEndpoints
         lyPay.MapGet("/transfers/{id:int}", GetTransfer);
         lyPay.MapPost("/transfers/validate", ValidateTransfer);
         lyPay.MapPost("/transfers", CreateTransfer);
-        lyPay.MapPost("/transfers/{id:int}/approve", ApproveAndExecute);
+        lyPay.MapPost("/transfers/{id:int}/approve", ApproveAndExecute).RequireTransaction("lypay");
         lyPay.MapPost("/transfers/{id:int}/refresh-status", RefreshStatus);
     }
 

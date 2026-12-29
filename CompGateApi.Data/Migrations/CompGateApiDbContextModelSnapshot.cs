@@ -1881,6 +1881,19 @@ namespace CompGateApi.Data.Migrations
                     b.Property<DateTimeOffset?>("NextStatusCheckAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("ProviderGeneralError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<bool?>("ProviderIsFinished")
+                        .HasColumnType("bit");
+
+                    b.Property<bool?>("ProviderIsTransactionSuccess")
+                        .HasColumnType("bit");
+
+                    b.Property<bool?>("ProviderMainSuccess")
+                        .HasColumnType("bit");
+
                     b.Property<string>("ProviderReturnMessage")
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
@@ -1888,6 +1901,9 @@ namespace CompGateApi.Data.Migrations
                     b.Property<string>("ProviderReturnMessageCode")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool?>("ProviderStillUnderProcessing")
+                        .HasColumnType("bit");
 
                     b.Property<string>("ProviderTransactionStatus")
                         .HasMaxLength(1000)
@@ -2585,6 +2601,85 @@ namespace CompGateApi.Data.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Settings", (string)null);
+                });
+
+            modelBuilder.Entity("CompGateApi.Data.Models.TransactionAuthorization", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("AuthorizedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("ConsumedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("ExecutingResource")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("FailedAttempts")
+                        .HasColumnType("int");
+
+                    b.Property<string>("GrantHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("SessionIdHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("TransactionHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<int>("TransactionId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TransactionType")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("Version")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExecutingResource")
+                        .IsUnique()
+                        .HasFilter("[ExecutingResource] IS NOT NULL");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("GrantHash")
+                        .IsUnique()
+                        .HasFilter("[GrantHash] IS NOT NULL");
+
+                    b.ToTable("TransactionAuthorizations");
                 });
 
             modelBuilder.Entity("CompGateApi.Data.Models.TransactionCategory", b =>
